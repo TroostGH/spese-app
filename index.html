@@ -247,8 +247,10 @@ html,body{touch-action:pan-y pinch-zoom}
   <div id="pane-list" class="pane">
     <div class="sync-bar">
       <span class="sync-lbl" id="sync-status">☁️ Connessione…</span>
-      <button class="btn btn-ghost btn-sm" onclick="doExport()">↓ Esporta JSON</button>
-      <button class="btn btn-ghost btn-sm" onclick="document.getElementById('file-in').click()">↑ Importa JSON</button>
+      <div style="display:flex;gap:8px;flex-wrap:nowrap">
+        <button class="btn btn-ghost btn-sm" style="white-space:nowrap" onclick="doExport()">↓ Esporta JSON</button>
+        <button class="btn btn-ghost btn-sm" style="white-space:nowrap" onclick="document.getElementById('file-in').click()">↑ Importa JSON</button>
+      </div>
       <input type="file" id="file-in" accept=".json" class="hidden" onchange="doImport(event)">
     </div>
     <div class="search-bar">
