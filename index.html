@@ -112,6 +112,20 @@ input[type=text]:focus,input[type=number]:focus,input[type=date]:focus,select:fo
 .modal-date-range input:focus{border-color:#2d5a3d;background:#fff}
 .modal-actions{display:flex;justify-content:flex-end;gap:8px}
 
+/* Login */
+#auth-screen{position:fixed;inset:0;z-index:500;background:#f4f1ec;display:flex;align-items:center;justify-content:center;padding:1.25rem;overflow-y:auto}
+.auth-box{background:#fff;border:1px solid #ddd8d0;border-radius:16px;padding:1.5rem;max-width:380px;width:100%}
+.auth-box h2{font-size:1.5rem;font-weight:300;margin-bottom:4px}
+.auth-box .sub{margin-bottom:1.25rem}
+.auth-box input{width:100%;padding:11px 12px;border:1.5px solid #ddd8d0;border-radius:8px;font-family:inherit;font-size:16px;color:#1a1814;background:#f9f7f4;outline:none;margin-bottom:10px;-webkit-appearance:none;appearance:none}
+.auth-box input:focus{border-color:#2d5a3d;background:#fff}
+.auth-box .btn{width:100%;margin-top:4px}
+.auth-err{color:#a02020;font-size:13px;min-height:18px;margin:2px 0 6px}
+.auth-or{display:flex;align-items:center;gap:10px;color:#aaa;font-size:12px;margin:14px 0}
+.auth-or:before,.auth-or:after{content:"";flex:1;height:1px;background:#e8e3db}
+.auth-links{display:flex;justify-content:space-between;gap:8px;margin-top:12px;font-size:13px}
+.auth-links a{color:#2d5a3d;cursor:pointer;text-decoration:underline}
+
 /* Install banner */
 #install-bar{background:#2d5a3d;color:#fff;padding:12px 16px;border-radius:12px;display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:1.25rem;font-size:14px}
 #install-bar button{background:rgba(255,255,255,.2);color:#fff;border:none;padding:7px 14px;border-radius:7px;font-size:13px;font-weight:600;cursor:pointer}
@@ -158,6 +172,23 @@ html,body{touch-action:pan-y pinch-zoom}
 </style>
 </head>
 <body>
+<div id="auth-screen" class="hidden">
+  <div class="auth-box">
+    <h2 id="auth-title">Accedi</h2>
+    <div class="sub">Le tue spese, solo tue.</div>
+    <input type="email" id="auth-email" placeholder="Email" autocomplete="username" autocapitalize="off">
+    <input type="password" id="auth-pass" placeholder="Password" autocomplete="current-password">
+    <input type="password" id="auth-pass2" class="hidden" placeholder="Ripeti password" autocomplete="new-password">
+    <div class="auth-err" id="auth-err"></div>
+    <button class="btn btn-primary" id="auth-submit" onclick="authSubmit()">Accedi</button>
+    <div class="auth-links">
+      <a id="auth-toggle" onclick="toggleAuthMode()">Crea un account</a>
+      <a id="auth-reset" onclick="authReset()">Password dimenticata?</a>
+    </div>
+    <div class="auth-or">oppure</div>
+    <button class="btn btn-ghost" style="color:#1a1814" onclick="authGoogle()">Accedi con Google</button>
+  </div>
+</div>
 <div class="app">
 
   <div id="install-bar" class="hidden">
@@ -290,6 +321,14 @@ html,body{touch-action:pan-y pinch-zoom}
           <button class="btn btn-primary btn-sm" onclick="addPayment()">+ Aggiungi</button>
         </div>
       </div>
+      <div style="margin-bottom:1.25rem">
+        <div class="sec-lbl" style="margin-bottom:8px">Account</div>
+        <div id="account-email" style="font-size:14px;margin-bottom:10px;word-break:break-all"></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn btn-ghost btn-sm" onclick="authLogout()">Esci</button>
+          <button class="btn btn-ghost btn-sm" onclick="migrateLegacy()">Recupera dati versione precedente</button>
+        </div>
+      </div>
       <div class="modal-actions">
         <button class="btn btn-primary" onclick="closeSettings()">Chiudi</button>
       </div>
@@ -320,12 +359,17 @@ html,body{touch-action:pan-y pinch-zoom}
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
 <script>
 var STORAGE_KEY = 'spese_v1';
+var STORAGE_KEY_BASE = 'spese_v1';
 var expenses = [];
 var deferredPrompt = null;
 var currentTab = 'add';
 var sumView = 'month';
 var db = null;
 var editingId = null;
+var currentUser = null;
+var unsubscribeSnap = null;
+var authMode = 'login'; // 'login' | 'signup'
+function expCol() { return db.collection('users').doc(currentUser.uid).collection('expenses'); }
 
 var firebaseConfig = {
   apiKey: "AIzaSyBtuJg2AhxUJDrkkMY693Sg5MKcCZYr3bY",
@@ -373,6 +417,7 @@ var PAY_PALETTE = [
   {bg:'#f0ede8', fg:'#605040'}
 ];
 var CONFIG_KEY = 'spese_config_v1';
+var CONFIG_KEY_BASE = 'spese_config_v1';
 var CONFIG_DOC_ID = '__settings__';
 var categories = DEFAULT_CATEGORIES.slice();
 var payments = DEFAULT_PAYMENTS.slice();
@@ -453,52 +498,218 @@ function setSyncStatus(msg) {
 function initFirebase() {
   try {
     firebase.initializeApp(firebaseConfig);
+    db = firebase.firestore();
+    // Abilita persistenza offline
+    db.enablePersistence({synchronizeTabs: true}).catch(function(err) {
+      console.log('Persistenza non disponibile:', err.code);
+    });
     setSyncStatus('☁️ Autenticazione…');
-    // Login anonimo: senza questo le regole di sicurezza Firestore rifiutano le richieste
-    firebase.auth().signInAnonymously().then(function() {
-      db = firebase.firestore();
-      // Abilita persistenza offline
-      db.enablePersistence({synchronizeTabs: true}).catch(function(err) {
-        console.log('Persistenza non disponibile:', err.code);
-      });
-      setSyncStatus('☁️ Connessione…');
-      db.collection('expenses').onSnapshot(function(snapshot) {
-        expenses = [];
-        var configFromDb = null;
-        snapshot.forEach(function(doc) {
-          var d = doc.data();
-          if (doc.id === CONFIG_DOC_ID || (d && d._isConfig)) { configFromDb = d; return; }
-          expenses.push(d);
-        });
-        if (configFromDb) {
-          if (Array.isArray(configFromDb.categories) && configFromDb.categories.length) categories = configFromDb.categories;
-          if (Array.isArray(configFromDb.payments) && configFromDb.payments.length) payments = configFromDb.payments;
-          ensureAltro();
-          try { localStorage.setItem(CONFIG_KEY, JSON.stringify({categories:categories, payments:payments})); } catch(_e){}
-          populateSelects();
-          if (document.getElementById('settings-modal') && !document.getElementById('settings-modal').classList.contains('hidden')) renderSettings();
-        }
-        expenses.sort(function(a,b){ return a.date<b.date?1:a.date>b.date?-1:(b.id-a.id); });
-        saveData(); // cache locale
-        setSyncStatus('☁️ Sincronizzato');
-        // Aggiorna la vista corrente
-        if (currentTab==='list') renderList();
-        if (currentTab==='summary') {
-          if (sumView==='month') { fillMonthSelect(); renderSummary(); }
-          else { fillYearSelect(); renderYearSummary(); }
-        }
-      }, function(error) {
-        console.error('Firebase error:', error);
-        setSyncStatus('⚠️ Modalità offline');
-      });
-    }).catch(function(err) {
-      console.error('Auth error:', err);
-      setSyncStatus('⚠️ Errore autenticazione');
+    firebase.auth().onAuthStateChanged(function(user) {
+      if (user && user.isAnonymous) {
+        // Vecchio login anonimo: non più valido, serve un account vero
+        firebase.auth().signOut();
+        return;
+      }
+      if (user) onLoggedIn(user); else onLoggedOut();
     });
   } catch(e) {
     console.error('Firebase init error:', e);
     setSyncStatus('⚠️ Errore connessione');
   }
+}
+
+function onLoggedIn(user) {
+  currentUser = user;
+  document.getElementById('auth-screen').classList.add('hidden');
+  var ae = document.getElementById('account-email');
+  if (ae) ae.textContent = user.email || '';
+  // Cache locale separata per ogni utente
+  STORAGE_KEY = STORAGE_KEY_BASE + '_' + user.uid;
+  CONFIG_KEY = CONFIG_KEY_BASE + '_' + user.uid;
+  categories = DEFAULT_CATEGORIES.slice();
+  payments = DEFAULT_PAYMENTS.slice();
+  loadData();
+  loadConfig();
+  populateSelects();
+  refreshViews();
+  setSyncStatus('☁️ Connessione…');
+  if (unsubscribeSnap) unsubscribeSnap();
+  var migrationChecked = false;
+  unsubscribeSnap = expCol().onSnapshot(function(snapshot) {
+    // Primo accesso con account vuoto: prova a recuperare in automatico i dati della versione precedente
+    if (!migrationChecked && !snapshot.metadata.fromCache) {
+      migrationChecked = true;
+      if (snapshot.empty) autoMigrateLegacy();
+    }
+    expenses = [];
+    var configFromDb = null;
+    snapshot.forEach(function(doc) {
+      var d = doc.data();
+      if (doc.id === CONFIG_DOC_ID || (d && d._isConfig)) { configFromDb = d; return; }
+      expenses.push(d);
+    });
+    if (configFromDb) {
+      if (Array.isArray(configFromDb.categories) && configFromDb.categories.length) categories = configFromDb.categories;
+      if (Array.isArray(configFromDb.payments) && configFromDb.payments.length) payments = configFromDb.payments;
+      ensureAltro();
+      try { localStorage.setItem(CONFIG_KEY, JSON.stringify({categories:categories, payments:payments})); } catch(_e){}
+      populateSelects();
+      if (document.getElementById('settings-modal') && !document.getElementById('settings-modal').classList.contains('hidden')) renderSettings();
+    }
+    expenses.sort(function(a,b){ return a.date<b.date?1:a.date>b.date?-1:(b.id-a.id); });
+    saveData(); // cache locale
+    setSyncStatus('☁️ Sincronizzato');
+    // Aggiorna la vista corrente
+    if (currentTab==='list') renderList();
+    if (currentTab==='summary') {
+      if (sumView==='month') { fillMonthSelect(); renderSummary(); }
+      else { fillYearSelect(); renderYearSummary(); }
+    }
+  }, function(error) {
+    console.error('Firebase error:', error);
+    setSyncStatus('⚠️ Modalità offline');
+  });
+}
+
+function onLoggedOut() {
+  if (unsubscribeSnap) { unsubscribeSnap(); unsubscribeSnap = null; }
+  currentUser = null;
+  expenses = [];
+  categories = DEFAULT_CATEGORIES.slice();
+  payments = DEFAULT_PAYMENTS.slice();
+  STORAGE_KEY = STORAGE_KEY_BASE + '_nessuno';
+  CONFIG_KEY = CONFIG_KEY_BASE + '_nessuno';
+  try { closeSettings(); } catch(_e){}
+  try { closeExportModal(); } catch(_e){}
+  showAuthError('');
+  document.getElementById('auth-pass').value = '';
+  document.getElementById('auth-pass2').value = '';
+  document.getElementById('auth-screen').classList.remove('hidden');
+}
+
+function showAuthError(msg) { document.getElementById('auth-err').textContent = msg || ''; }
+
+function authErrorText(e) {
+  var c = (e && e.code) || '';
+  var map = {
+    'auth/invalid-email': 'Email non valida.',
+    'auth/missing-password': 'Inserisci la password.',
+    'auth/weak-password': 'Password troppo corta (almeno 6 caratteri).',
+    'auth/email-already-in-use': 'Esiste già un account con questa email: usa "Accedi".',
+    'auth/invalid-credential': 'Email o password errate.',
+    'auth/invalid-login-credentials': 'Email o password errate.',
+    'auth/wrong-password': 'Email o password errate.',
+    'auth/user-not-found': 'Email o password errate.',
+    'auth/too-many-requests': 'Troppi tentativi: riprova tra qualche minuto.',
+    'auth/network-request-failed': 'Nessuna connessione a internet.',
+    'auth/popup-closed-by-user': 'Accesso con Google annullato.',
+    'auth/cancelled-popup-request': 'Accesso con Google annullato.',
+    'auth/account-exists-with-different-credential': 'Questa email è già registrata con email e password: accedi così.',
+    'auth/operation-not-allowed': 'Metodo di accesso non ancora abilitato.',
+    'auth/unauthorized-domain': 'Dominio non autorizzato per l\'accesso con Google.'
+  };
+  return map[c] || ('Errore: ' + (c || (e && e.message) || 'sconosciuto'));
+}
+
+function toggleAuthMode() {
+  authMode = authMode === 'login' ? 'signup' : 'login';
+  var su = authMode === 'signup';
+  document.getElementById('auth-title').textContent = su ? 'Crea account' : 'Accedi';
+  document.getElementById('auth-submit').textContent = su ? 'Crea account' : 'Accedi';
+  document.getElementById('auth-toggle').textContent = su ? 'Ho già un account' : 'Crea un account';
+  document.getElementById('auth-pass2').classList.toggle('hidden', !su);
+  document.getElementById('auth-reset').style.visibility = su ? 'hidden' : 'visible';
+  document.getElementById('auth-pass').setAttribute('autocomplete', su ? 'new-password' : 'current-password');
+  showAuthError('');
+}
+
+function authSubmit() {
+  var email = document.getElementById('auth-email').value.trim();
+  var pass = document.getElementById('auth-pass').value;
+  if (!email || !pass) { showAuthError('Inserisci email e password.'); return; }
+  var btn = document.getElementById('auth-submit');
+  var p;
+  if (authMode === 'signup') {
+    if (pass !== document.getElementById('auth-pass2').value) { showAuthError('Le due password non coincidono.'); return; }
+    p = firebase.auth().createUserWithEmailAndPassword(email, pass);
+  } else {
+    p = firebase.auth().signInWithEmailAndPassword(email, pass);
+  }
+  btn.disabled = true; showAuthError('');
+  p.catch(function(e){ console.error('Auth error:', e); showAuthError(authErrorText(e)); })
+   .then(function(){ btn.disabled = false; });
+}
+
+function authGoogle() {
+  showAuthError('');
+  var provider = new firebase.auth.GoogleAuthProvider();
+  provider.setCustomParameters({prompt: 'select_account'});
+  firebase.auth().signInWithPopup(provider).catch(function(e) {
+    console.error('Google auth error:', e);
+    if (e && e.code === 'auth/popup-blocked') {
+      firebase.auth().signInWithRedirect(provider);
+      return;
+    }
+    showAuthError(authErrorText(e));
+  });
+}
+
+function authReset() {
+  var email = document.getElementById('auth-email').value.trim();
+  if (!email) { showAuthError('Scrivi prima la tua email qui sopra.'); return; }
+  firebase.auth().sendPasswordResetEmail(email).then(function(){
+    showAuthError('');
+    alert('Se esiste un account con ' + email + ', ti abbiamo inviato una mail per reimpostare la password. Controlla anche lo spam.');
+  }).catch(function(e){ showAuthError(authErrorText(e)); });
+}
+
+function authLogout() {
+  if (!confirm('Vuoi uscire dal tuo account?')) return;
+  firebase.auth().signOut();
+}
+
+// Scrive tanti documenti a blocchi (Firestore accetta max 500 operazioni per batch)
+function commitInChunks(items, fn) {
+  var chunks = [];
+  for (var i = 0; i < items.length; i += 400) chunks.push(items.slice(i, i + 400));
+  return chunks.reduce(function(prev, chunk) {
+    return prev.then(function() {
+      var batch = db.batch();
+      chunk.forEach(function(it){ fn(batch, it); });
+      return batch.commit();
+    });
+  }, Promise.resolve());
+}
+
+function autoMigrateLegacy() {
+  db.collection('expenses').get().then(function(snap) {
+    if (snap.empty) return;
+    var docs = [];
+    snap.forEach(function(d){ docs.push({id: d.id, data: d.data()}); });
+    setSyncStatus('☁️ Recupero dati…');
+    return commitInChunks(docs, function(batch, d){ batch.set(expCol().doc(d.id), d.data); });
+  }).catch(function(e) {
+    // permission-denied = utente senza dati precedenti: normale
+    if (!e || e.code !== 'permission-denied') console.error('Auto-migrazione:', e);
+  });
+}
+
+// Copia una tantum dei dati dalla vecchia versione (raccolta condivisa) al proprio account
+function migrateLegacy() {
+  if (!db || !currentUser) return;
+  db.collection('expenses').get().then(function(snap) {
+    if (snap.empty) { alert('Non ci sono dati della versione precedente da recuperare.'); return; }
+    var docs = [];
+    snap.forEach(function(d){ docs.push({id: d.id, data: d.data()}); });
+    if (!confirm('Trovati ' + docs.length + ' elementi nella versione precedente. Copiarli nel tuo account?\n\nLe spese con lo stesso identificativo verranno sovrascritte.')) return;
+    setSyncStatus('☁️ Copia in corso…');
+    return commitInChunks(docs, function(batch, d){ batch.set(expCol().doc(d.id), d.data); })
+      .then(function(){ alert('Fatto: ' + docs.length + ' elementi copiati nel tuo account.'); });
+  }).catch(function(e) {
+    console.error('Migrazione:', e);
+    if (e && e.code === 'permission-denied') alert('I dati della versione precedente non sono accessibili da questo account.');
+    else alert('Errore durante il recupero dei dati.');
+  });
 }
 
 function todayISO() {
@@ -527,8 +738,10 @@ function esc(s) {
 }
 
 function init() {
-  loadData(); // caricamento rapido da localStorage
-  loadConfig(); // categorie e metodi di pagamento personalizzati
+  // La vecchia cache locale non era legata a un utente: la elimino
+  try { localStorage.removeItem(STORAGE_KEY_BASE); localStorage.removeItem(CONFIG_KEY_BASE); } catch(_e){}
+  STORAGE_KEY = STORAGE_KEY_BASE + '_nessuno';
+  CONFIG_KEY = CONFIG_KEY_BASE + '_nessuno';
   populateSelects();
   document.getElementById('f-date').value = todayISO();
   var now = new Date();
@@ -757,7 +970,7 @@ function addExpense() {
     // Modalità modifica
     var updated = {id:editingId, name:name, amount:amount, date:date, cat:cat, pay:pay};
     if (db) {
-      db.collection('expenses').doc(String(editingId)).set(updated)
+      expCol().doc(String(editingId)).set(updated)
         .then(function() {
           editingId = null;
           resetForm();
@@ -793,7 +1006,7 @@ function addExpense() {
   var expense = {id:id, name:name, amount:amount, date:date, cat:cat, pay:pay};
 
   if (db) {
-    db.collection('expenses').doc(String(id)).set(expense)
+    expCol().doc(String(id)).set(expense)
       .then(function() {
         resetForm();
         btn.disabled = false;
@@ -833,7 +1046,7 @@ function resetForm() {
 function deleteExpense(id) {
   if (!confirm('Eliminare questa spesa?')) return;
   if (db) {
-    db.collection('expenses').doc(String(id)).delete()
+    expCol().doc(String(id)).delete()
       .catch(function(e) { console.error('Delete error:', e); alert('Errore durante l\'eliminazione.'); });
     // onSnapshot aggiornerà automaticamente la lista
   } else {
@@ -1246,11 +1459,11 @@ function doExport() {
     if (months.indexOf(m) === -1) months.push(m);
   }
   months.sort(function(a,b){ return a < b ? 1 : -1; });
-  var html = '<button class="modal-opt" onclick="selectExportOption(\'all\',this)">📋 Tutte le spese</button>';
+  var html = '<button class="modal-opt" onclick="selectExportOption(\'custom\',this)">📅 Personalizzato…</button>';
+  html += '<button class="modal-opt" onclick="selectExportOption(\'all\',this)">📋 Tutte le spese</button>';
   for (var i = 0; i < months.length; i++) {
     html += '<button class="modal-opt" onclick="selectExportOption(\'' + months[i] + '\',this)">' + monthLabel(months[i]) + '</button>';
   }
-  html += '<button class="modal-opt" onclick="selectExportOption(\'custom\',this)">📅 Personalizzato…</button>';
   document.getElementById('export-month-list').innerHTML = html;
   document.getElementById('export-date-range').classList.remove('visible');
   document.getElementById('export-from').value = '';
@@ -1311,16 +1524,12 @@ function doImport(ev) {
       if (!Array.isArray(imp)) throw new Error();
       if (!confirm('Importare '+imp.length+' spese? I '+expenses.length+' record attuali verranno sostituiti.')) return;
       if (db) {
-        var delPromises=expenses.map(function(exp){
-          return db.collection('expenses').doc(String(exp.id)).delete();
-        });
-        Promise.all(delPromises).then(function(){
-          var batch=db.batch();
-          imp.forEach(function(exp){
-            var ref=db.collection('expenses').doc(String(exp.id));
-            batch.set(ref,exp);
+        commitInChunks(expenses.slice(), function(batch, exp){
+          batch.delete(expCol().doc(String(exp.id)));
+        }).then(function(){
+          return commitInChunks(imp, function(batch, exp){
+            batch.set(expCol().doc(String(exp.id)), exp);
           });
-          return batch.commit();
         }).then(function(){
           alert('Importazione completata: '+imp.length+' spese caricate.');
         }).catch(function(err){
@@ -1378,7 +1587,7 @@ function saveConfig() {
   try { localStorage.setItem(CONFIG_KEY, JSON.stringify({categories:categories, payments:payments})); } catch(_e){}
   if (db) {
     var data = {_isConfig:true, categories:categories, payments:payments};
-    db.collection('expenses').doc(CONFIG_DOC_ID).set(data).catch(function(e){
+    expCol().doc(CONFIG_DOC_ID).set(data).catch(function(e){
       console.error('Errore salvataggio config:', e);
     });
   }
@@ -1502,7 +1711,7 @@ function reassignCategory(oldName, newName) {
     var batch = db.batch();
     for (var i=0;i<toUpdate.length;i++) {
       var exp = toUpdate[i];
-      batch.set(db.collection('expenses').doc(String(exp.id)), {id:exp.id, name:exp.name, amount:exp.amount, date:exp.date, cat:exp.cat, pay:exp.pay});
+      batch.set(expCol().doc(String(exp.id)), {id:exp.id, name:exp.name, amount:exp.amount, date:exp.date, cat:exp.cat, pay:exp.pay});
     }
     batch.commit().catch(function(e){ console.error('Errore riassegnazione categoria:', e); });
   } else {
@@ -1522,7 +1731,7 @@ function reassignPayment(oldName, newName) {
     var batch = db.batch();
     for (var i=0;i<toUpdate.length;i++) {
       var exp = toUpdate[i];
-      batch.set(db.collection('expenses').doc(String(exp.id)), {id:exp.id, name:exp.name, amount:exp.amount, date:exp.date, cat:exp.cat, pay:exp.pay});
+      batch.set(expCol().doc(String(exp.id)), {id:exp.id, name:exp.name, amount:exp.amount, date:exp.date, cat:exp.cat, pay:exp.pay});
     }
     batch.commit().catch(function(e){ console.error('Errore riassegnazione pagamento:', e); });
   } else {
