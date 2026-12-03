@@ -169,6 +169,12 @@ html,body{touch-action:pan-y pinch-zoom}
 .cs-cap{font-size:13px;color:#777;margin-top:6px;min-height:18px}
 .cs-cap b{color:#1a1814;font-weight:500}
 .sheet-body{flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:0 1.25rem 1.5rem}
+
+/* Spazio per la barra di stato / notch / Dynamic Island (iPhone e Android a schermo intero) */
+.app{padding-top:calc(1.5rem + env(safe-area-inset-top))}
+.modal-overlay{padding-top:calc(1rem + env(safe-area-inset-top));padding-bottom:calc(1rem + env(safe-area-inset-bottom))}
+#auth-screen{padding-top:calc(1.25rem + env(safe-area-inset-top));padding-bottom:calc(1.25rem + env(safe-area-inset-bottom))}
+.sheet{max-height:calc(85dvh - env(safe-area-inset-top))}
 </style>
 </head>
 <body>
@@ -328,7 +334,6 @@ html,body{touch-action:pan-y pinch-zoom}
         <div id="account-email" style="font-size:14px;margin-bottom:10px;word-break:break-all"></div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button class="btn btn-ghost btn-sm" onclick="authLogout()">Esci</button>
-          <button class="btn btn-ghost btn-sm" onclick="migrateLegacy()">Recupera dati versione precedente</button>
         </div>
       </div>
       <div class="modal-actions">
